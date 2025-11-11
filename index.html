@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Research Assistant | GitHub Showcase</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Configure Tailwind for Inter font and basic styling -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght=100..900&display=swap');
+        :root {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Custom scrollbar for output area */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background-color: rgba(100, 116, 139, 0.5); /* Slate 500 */
+            border-radius: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background-color: transparent;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen p-4 sm:p-8 flex justify-center items-start">
+
+    <div class="w-full max-w-4xl space-y-8">
+
+        <!-- Header -->
+        <header class="text-center pt-4">
+            <h1 class="text-5xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-teal-400">
+                Gemini Research Assistant
+            </h1>
+            <p class="mt-2 text-xl text-gray-400">
+                Showcasing advanced API integration and real-time grounding.
+            </p>
+        </header>
+
+        <!-- Input Card -->
+        <div class="bg-gray-800 p-6 rounded-2xl shadow-2xl border border-gray-700">
+            <label for="prompt-input" class="block text-lg font-medium mb-3 text-gray-200">
+                Ask a Question (e.g., "What were the key takeaways from the latest COP conference?")
+            </label>
+            <textarea id="prompt-input" rows="3"
+                class="w-full p-4 text-gray-200 bg-gray-700 border border-gray-600 rounded-xl focus:ring-blue-500 focus:border-blue-500 transition duration-150 resize-none placeholder-gray-500"
+                placeholder="Enter your query here..."></textarea>
+
+            <button id="generate-button"
+                class="mt-4 w-full sm:w-auto px-6 py-3 text-lg font-semibold rounded-xl text-white bg-gradient-to-r from-blue-500 to-teal-500 hover:from-blue-600 hover:to-teal-600 transition duration-200 ease-in-out shadow-lg shadow-teal-500/50 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed">
+                <span id="button-text">Generate Response</span>
+                <div id="loading-indicator" class="hidden h-5 w-5 border-2 border-white border-t-transparent rounded-full animate-spin ml-2"></div>
+            </button>
+        </div>
+
+        <!-- Output Card -->
+        <div class="bg-gray-800 p-6 rounded-2xl shadow-2xl border border-gray-700">
+            <h2 class="text-2xl font-bold mb-4 text-gray-200">AI Response</h2>
+            <div id="output-container" class="min-h-32 p-4 bg-gray-900 border border-gray-700 rounded-xl custom-scrollbar overflow-y-auto text-gray-300 whitespace-pre-wrap">
+                <p id="response-text" class="text-gray-400 italic">The AI response will appear here. It will use Google Search to provide up-to-date, grounded answers.</p>
+                <div id="sources-container" class="mt-4 pt-4 border-t border-gray-700 hidden">
+                    <p class="font-semibold text-sm text-blue-400 mb-2">Sources:</p>
+                    <ul id="source-list" class="space-y-1 text-sm">
+                        <!-- Sources will be dynamically inserted here -->
+                    </ul>
+                </div>
+            </div>
+            <!-- Error Message Box -->
+            <div id="error-message" class="hidden mt-4 bg-red-800 p-3 rounded-xl text-sm text-red-200 border border-red-700 font-medium">
+                <!-- Error content will be inserted here -->
+            </div>
+        </div>
+    </div>
+
+    <!-- JavaScript for API Interaction -->
+    <script>
+        // --- Configuration and Constants ---
+        const API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+        const MODEL_NAME = 'gemini-2.5-flash-preview-09-2025';
+        
+        // *******************************************************************
+        // * IMPORTANT: FOR USE ON GITHUB OR LOCALLY, PASTE YOUR API KEY HERE:
+        // * REPLACE the entire string (including the quotes) with your key.
+        // *******************************************************************
+        const apiKey = "AIzaSyDe08MFESxgWGmGgM32FfMkHZLp4zDB8oU"; 
+
+        const inputField = document.getElementById('prompt-input');
+        const generateButton = document.getElementById('generate-button');
+        const buttonText = document.getElementById('button-text');
+        const loadingIndicator = document.getElementById('loading-indicator');
+        const responseText = document.getElementById('response-text');
+        const sourcesContainer = document.getElementById('sources-container');
+        const sourceList = document.getElementById('source-list');
+        const errorElement = document.getElementById('error-message');
+
+        // --- Utility Functions (Updated to use AbortController for hard timeout) ---
+
+        /**
+         * Fetches content from the API with a definitive client-side timeout.
+         * @param {string} url - The API endpoint URL.
+         * @param {object} options - Fetch request options (method, headers, body).
+         * @param {number} timeout - The maximum time (in ms) to wait for the response.
+         * @returns {Promise<Response>}
+         */
+        async function fetchWithTimeout(url, options, timeout = 20000) { // 20 seconds hard limit
+            const controller = new AbortController();
+            // Set a timeout that will abort the request
+            const id = setTimeout(() => controller.abort(), timeout);
+
+            try {
+                const response = await fetch(url, {
+                    ...options,
+                    signal: controller.signal // Pass the signal to the fetch request
+                });
+
+                // Request succeeded, clear the timeout
+                clearTimeout(id);
+
+                if (!response.ok) {
+                    const errorJson = await response.json().catch(() => ({}));
+                    console.error("API Error Response:", response.status, errorJson);
+                    throw new Error(errorJson.error?.message || `API request failed with status: ${response.status}`);
+                }
+                
+                return response;
+
+            } catch (error) {
+                // Check if the error was caused by the AbortController (i.e., timeout)
+                if (error.name === 'AbortError') {
+                    throw new Error(`Request timed out after ${timeout / 1000} seconds. This usually indicates a persistent network block or very slow connection.`);
+                }
+                // If it's another error (network failure, etc.), still clear the timeout
+                clearTimeout(id);
+                throw error;
+            }
+        }
+
+
+        // --- UI State Management ---
+
+        function setLoading(isLoading) {
+            generateButton.disabled = isLoading;
+            if (isLoading) {
+                buttonText.textContent = 'Generating...';
+                loadingIndicator.classList.remove('hidden');
+            } else {
+                buttonText.textContent = 'Generate Response';
+                loadingIndicator.classList.add('hidden');
+            }
+        }
+
+        function displayError(message) {
+            errorElement.textContent = message;
+            errorElement.classList.remove('hidden');
+        }
+
+        function clearError() {
+            errorElement.classList.add('hidden');
+            errorElement.textContent = '';
+        }
+
+        function displayResponse(text, sources) {
+            responseText.textContent = text || "No detailed response was generated.";
+            sourcesContainer.classList.add('hidden');
+            sourceList.innerHTML = '';
+
+            if (sources && sources.length > 0) {
+                sources.forEach(source => {
+                    if (source.uri && source.title) {
+                        const listItem = document.createElement('li');
+                        listItem.innerHTML = `
+                            <a href="${source.uri}" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:text-blue-300 underline transition duration-150 flex items-start">
+                                <!-- Icon for link -->
+                                <svg class="w-4 h-4 mr-2 mt-0.5 text-blue-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4m-4-7a4 4 0 100 8m0-8V6a2 2 0 00-2-2h-4a2 2 0 00-2 2v4"></path></svg>
+                                <span>${source.title}</span>
+                            </a>
+                        `;
+                        sourceList.appendChild(listItem);
+                    }
+                });
+                sourcesContainer.classList.remove('hidden');
+            }
+        }
+
+        // --- Main Logic ---
+
+        async function generateContent() {
+            clearError();
+            const userQuery = inputField.value.trim();
+
+            if (!userQuery) {
+                displayError("Please enter a question to generate a response.");
+                return;
+            }
+            
+            // Critical check for external use
+            if (apiKey === "AIzaSyDe08MFESxgWGmGgM32FfMkHZLp4zDB8oUE" || apiKey.length < 5) {
+                displayError("ERROR: Please replace the 'AIzaSyDe08MFESxgWGmGgM32FfMkHZLp4zDB8oU' placeholder in the code's <script> block with your actual API key to use this app externally.");
+                return;
+            }
+
+            setLoading(true);
+            responseText.textContent = 'Processing request...';
+            sourceList.innerHTML = '';
+            sourcesContainer.classList.add('hidden');
+
+            const apiUrl = `${API_BASE_URL}/${MODEL_NAME}:generateContent?key=${apiKey}`;
+
+            const systemPrompt = "You are an expert research assistant. Your task is to analyze the user's query and provide a well-structured, objective, and concise answer based on the most relevant, up-to-date information available. Prioritize accuracy and clarity. Do not use conversational filler (e.g., 'As an AI...', 'I can help...').";
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                // Enable Google Search for real-time, grounded results
+                tools: [{ "google_search": {} }],
+                systemInstruction: {
+                    parts: [{ text: systemPrompt }]
+                },
+             generationConfig: { 
+                    // Lower temperature for factual, grounded responses
+                    temperature: 0.2
+                }
+            };
+
+            try {
+                // Use the new fetch function with hard timeout
+                const response = await fetchWithTimeout(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                    mode: 'cors'
+                });
+
+                const result = await response.json();
+                const candidate = result.candidates?.[0];
+
+                if (!candidate || !candidate.content?.parts?.[0]?.text) {
+                    displayResponse("Could not generate a valid response. The model may have blocked the content.", []);
+                    return;
+                }
+
+                // 1. Extract the generated text
+                const generatedText = candidate.content.parts[0].text;
+
+                // 2. Extract grounding sources
+                let sources = [];
+                const groundingMetadata = candidate.groundingMetadata;
+                if (groundingMetadata && groundingMetadata.groundingAttributions) {
+                    sources = groundingMetadata.groundingAttributions
+                        .map(attribution => ({
+                            uri: attribution.web?.uri,
+                            title: attribution.web?.title,
+                        }))
+                        .filter(source => source.uri && source.title); // Ensure sources are valid
+                }
+
+                displayResponse(generatedText, sources);
+
+            } catch (error) {
+                console.error("API Call Failed:", error);
+                // Display the error message from the AbortController or network failure
+                displayError(`API Connection Error: ${error.message}`);
+                
+                // Clear the response text on severe error
+                responseText.textContent = 'Failed to fetch the response. Please try a different query, or check your browser console (F12) for detailed network errors.';
+            } finally {
+                setLoading(false);
+            }
+        }
+
+        // --- Event Listener ---
+        generateButton.addEventListener('click', generateContent);
+        inputField.addEventListener('keypress', (e) => {
+            // Allows using Enter key to submit, but not Shift+Enter (for multi-line input)
+            if (e.key === 'Enter' && !e.shiftKey && !generateButton.disabled) {
+                e.preventDefault();
+                generateContent();
+            }
+        });
+
+        // Initialize display state
+        responseText.textContent = 'Ready to assist. Enter a prompt and click Generate Response.';
+
+    </script>
+</body>
+</html>
